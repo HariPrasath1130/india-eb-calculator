@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>All-India Electricity Bill Calculator</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #f1f5f9; color: #0f172a; margin: 0; padding: 20px; display: flex; justify-content: center; }
+    .card { background: #fff; max-width: 520px; width: 100%; padding: 24px; border-radius: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.06); }
+    h1 { font-size: 1.4rem; margin: 0 0 4px; }
+    p.sub { font-size: 0.85rem; color: #64748b; margin: 0 0 20px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    label { display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 5px; color: #334155; }
+    input, select { width: 100%; padding: 11px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 0.95rem; margin-bottom: 14px; background: #fff; }
+    button { width: 100%; padding: 13px; background: #2563eb; color: #fff; border: none; border-radius: 10px; font-size: 1rem; font-weight: 600; cursor: pointer; }
+    button:hover { background: #1d4ed8; }
+    .result { margin-top: 20px; padding: 18px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; display: none; }
+    .badge { display: inline-block; background: #dbeafe; color: #1e40af; font-size: 0.75rem; font-weight: 700; padding: 3px 8px; border-radius: 6px; margin-bottom: 6px; }
+    .total { font-size: 2rem; font-weight: 800; color: #0f172a; margin: 2px 0 14px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    td, th { padding: 7px 4px; text-align: left; border-bottom: 1px solid #e2e8f0; }
+    td:last-child, th:last-child { text-align: right; }
+    .summary-row td { font-weight: 600; color: #334155; }
+    .note { font-size: 0.75rem; color: #64748b; margin-top: 14px; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>⚡ All-India Electricity Bill Calculator</h1>
+    <p class="sub">State-wise Domestic Tariff & Slab Estimator</p>
+
+    <label for="stateSelect">Select State / DISCOM</label>
+    <select id="stateSelect" onchange="updateStateUI()"></select>
+
+    <div class="grid">
+      <div>
+        <label for="units" id="unitsLabel">Units Consumed (kWh)</label>
+        <input type="number" id="units" placeholder="e.g. 350" min="0" />
+      </div>
+      <div>
+        <label for="load">Sanctioned Load (kW)</label>
+        <input type="number" id="load" value="2" min="1" step="0.5" />
+      </div>
+    </div>
+
+    <button onclick="calculateBill()">Calculate Estimated Bill</button>
+
+    <div class="result" id="resultBox">
+      <span class="badge" id="cycleBadge">Monthly Billing</span>
+      <div class="total" id="totalAmount">₹0</div>
+      <table>
+        <thead>
+          <tr><th>Component / Slab</th><th>Units</th><th>Rate</th><th>Amount</th></tr>
+        </thead>
+        <tbody id="breakdown"></tbody>
+      </table>
+      <div class="note" id="stateNote"></div>
+    </div>
+  </div>
+
+  <script>
+    const STATE_TARIFFS = {
+      TN: {
+        name: "Tamil Nadu (TANGEDCO)",
+        cycle: "Bimonthly (2 Months)",
+        fixedPerKw: 0,
+        dutyPercent: 0,
+        note: "Includes 100-unit domestic subsidy. Uses TANGEDCO's >500 units slab shift automatically.",
+        getSlabs: (units) => units <= 500 ? [
+          { label: "0 – 100 (Subsidy)", limit: 100, rate: 0 },
+          { label: "101 – 200", limit: 100, rate: 4.80 },
+          { label: "201 – 400", limit: 200, rate: 6.50 },
+          { label: "401 – 500", limit: 100, rate: 8.50 }
+        ] : [
+          { label: "0 – 100 (Subsidy)", limit: 100, rate: 0 },
+          { label: "101 – 400", limit: 300, rate: 4.80 },
+          { label: "401 – 500", limit: 100, rate: 6.50 },
+          { label: "501 – 600", limit: 100, rate: 8.50 },
+          { label: "601 – 800", limit: 200, rate: 9.65 },
+          { label: "801 – 1000", limit: 200, rate: 10.70 },
+          { label: "Above 1000", limit: Infinity, rate: 11.80 }
+        ]
+      },
+      MH: {
+        name: "Maharashtra (MSEDCL)",
+        cycle: "Monthly",
+        fixedPerKw: 128,
+        dutyPercent: 16,
+        note: "Includes indicative fixed charge + 16% Maharashtra Electricity Duty. Wheeling & FAC vary by circle.",
+        getSlabs: () => [
+          { label: "0 – 100", limit: 100, rate: 4.71 },
+          { label: "101 – 300", limit: 200, rate: 10.29 },
+          { label: "301 – 500", limit: 200, rate: 14.55 },
+          { label: "Above 500", limit: Infinity, rate: 16.64 }
+        ]
+      },
+      KA: {
+        name: "Karnataka (BESCOM / HESCOM)",
+        cycle: "Monthly",
+        fixedPerKw: 120,
+        dutyPercent: 9,
+        note: "Gruha Jyothi scheme waives bills up to 200 units for eligible registered households.",
+        getSlabs: () => [
+          { label: "0 – 100", limit: 100, rate: 4.75 },
+          { label: "Above 100", limit: Infinity, rate: 7.00 }
+        ]
+      },
+      DL: {
+        name: "Delhi (BSES / Tata Power)",
+        cycle: "Monthly",
+        fixedPerKw: 50,
+        dutyPercent: 5,
+        note: "Delhi domestic subsidy (100% up to 200 units, 50% up to 400 units) applies only if opted in.",
+        getSlabs: () => [
+          { label: "0 – 200", limit: 200, rate: 3.00 },
+          { label: "201 – 400", limit: 200, rate: 4.50 },
+          { label: "401 – 800", limit: 400, rate: 6.50 },
+          { label: "801 – 1200", limit: 400, rate: 7.00 },
+          { label: "Above 1200", limit: Infinity, rate: 8.00 }
+        ]
+      }
+    };
+
+    const select = document.getElementById("stateSelect");
+    Object.entries(STATE_TARIFFS).forEach(([code, data]) => {
+      const opt = document.createElement("option");
+      opt.value = code;
+      opt.textContent = data.name;
+      select.appendChild(opt);
+    });
+
+    function updateStateUI() {
+      const state = STATE_TARIFFS[select.value];
+      document.getElementById("unitsLabel").textContent = `Units (${state.cycle})`;
+    }
+
+    function calculateBill() {
+      const state = STATE_TARIFFS[select.value];
+      const units = parseFloat(document.getElementById("units").value);
+      const load = parseFloat(document.getElementById("load").value) || 1;
+
+      if (isNaN(units) || units < 0) {
+        alert("Enter valid units consumed.");
+        return;
+      }
+
+      let remaining = units;
+      let energyCharge = 0;
+      const tbody = document.getElementById("breakdown");
+      tbody.innerHTML = "";
+
+      for (const slab of state.getSlabs(units)) {
+        if (remaining <= 0) break;
+        const used = Math.min(remaining, slab.limit);
+        const cost = used * slab.rate;
+        energyCharge += cost;
+        remaining -= used;
+
+        tbody.innerHTML += `
+          <tr>
+            <td>${slab.label}</td>
+            <td>${used}</td>
+            <td>₹${slab.rate.toFixed(2)}</td>
+            <td>₹${cost.toFixed(2)}</td>
+          </tr>`;
+      }
+
+      const fixedCharge = state.fixedPerKw * load;
+      const subtotal = energyCharge + fixedCharge;
+      const dutyCharge = subtotal * (state.dutyPercent / 100);
+      const grandTotal = subtotal + dutyCharge;
+
+      if (fixedCharge > 0) {
+        tbody.innerHTML += `<tr class="summary-row"><td colspan="3">Fixed Charge (${load} kW × ₹${state.fixedPerKw})</td><td>₹${fixedCharge.toFixed(2)}</td></tr>`;
+      }
+      if (dutyCharge > 0) {
+        tbody.innerHTML += `<tr class="summary-row"><td colspan="3">Electricity Duty (${state.dutyPercent}%)</td><td>₹${dutyCharge.toFixed(2)}</td></tr>`;
+      }
+
+      document.getElementById("cycleBadge").textContent = state.cycle;
+      document.getElementById("totalAmount").textContent = `₹${Math.round(grandTotal).toLocaleString("en-IN")}`;
+      document.getElementById("stateNote").textContent = `*${state.note}`;
+      document.getElementById("resultBox").style.display = "block";
+    }
+
+    updateStateUI();
+  </script>
+</body>
+</html>
